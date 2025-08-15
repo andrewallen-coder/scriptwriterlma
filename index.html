@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Screenplay Editor (v8+)</title>
+  <!-- Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Rubik+Rounded:wght@700;800;900&family=Courier+Prime&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --page-width: 8.5in;
+      --page-height: 11in;
+      --margin-left: 1.5in;   /* default binding space */
+      --margin-right: 1in;
+      --margin-top: 1in;
+      --margin-bottom: 1in;
+      --content-width: calc(var(--page-width) - var(--margin-left) - var(--margin-right)); /* 6in */
+      --content-height: calc(var(--page-height) - var(--margin-top) - var(--margin-bottom)); /* 9in */
+      --bauhaus-orange: #ff6f00;
+      /* Default absolute-from-page-left positions */
+      --char-left: 3.7in;
+      --dialogue-left: 2.5in;
+      --paren-left: 3.0in;
+    }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: #f7f7f7;
+      color: #000;
+      font-family: 'Courier Prime', Courier, monospace;
+      font-size: 12pt;
+      line-height: 1.0;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    /* Header */
+    #brandbar {
+      display: flex; align-items: center; justify-content: center;
+      gap: 0.5rem; padding: 16px 12px 6px 12px; user-select: none;
+    }
+    #brandbar .logo {
+      font-family: 'Rubik Rounded', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+      font-weight: 900; font-size: 2.2rem; letter-spacing: 0.04em;
+      color: var(--bauhaus-orange); text-transform: uppercase; line-height: 1;
+      filter: drop-shadow(0 1px 0 rgba(0,0,0,0.05));
+    }
+    /* Top bar */
+    #topbar {
+      position: sticky; top: 0; z-index: 20;
+      background: #ffffffdd; backdrop-filter: blur(4px);
+      border-top: 1px solid #eaeaea; border-bottom: 1px solid #ddd;
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    }
+    #toolbar button, .btn {
+      font-family: inherit; font-size: 0.9em;
+      padding: 0.35em 0.7em; cursor: pointer;
+      border: 1px solid #cfcfcf; border-radius: 6px;
+      background: #fafafa; user-select: none;
+    }
+    #toolbar button:hover, .btn:hover { background: #fff; }
+    #toolbar button.active { background: #ffe9d6; border-color: #ffb26a; }
+    .sep { width: 1px; height: 22px; background: #e3e3e3; margin: 0 6px; }
+    #toolbar { display:flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    /* Layout: previews left, editor right */
+    #layout {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      grid-gap: 12px;
+      padding: 8px 12px 24px 12px;
+    }
+    #previews {
+      height: calc(100vh - 160px);
+      overflow: auto;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 8px;
+      position: sticky;
+      top: 84px; /* under topbar */
+    }
+    .thumb {
+      position: relative;
+      width: 180px;
+      height: calc(180px * 11 / 8.5); /* keep aspect */
+      margin: 8px auto;
+      border: 1px solid #ddd;
+      background: #fcfcfc;
+      border-radius: 4px;
+      overflow: hidden;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    }
+    .thumb .inner {
+      transform-origin: top left;
+      position: absolute; top: 0; left: 0;
+      pointer-events: none;
+    }
+    .thumb .label {
+      position: absolute; top: 4px; right: 6px;
+      background: rgba(255,255,255,0.9); border: 1px solid #ddd; border-radius: 4px;
+      font: 10px system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      padding: 2px 4px;
+    }
+
+    /* Workspace with NARROW rulers (0.5in) */
+    #workspace {
+      display: grid;
+      grid-template-columns: 0.5in auto;
+      grid-template-rows: 0.5in auto;
+      grid-template-areas:
+        "corner top"
+        "left   main";
+      gap: 0.15in;
+      margin: 0 auto;
+      width: calc(var(--page-width) + 0.5in);
+      max-width: calc(var(--page-width) + 0.5in);
+    }
+    #corner { grid-area: corner; }
+    #ruler-top { grid-area: top; }
+    #ruler-left { grid-area: left; }
+    #editor { grid-area: main; }
+
+    /* Rulers */
+    .ruler {
+      position: relative;
+      background: #fcfcfc;
+      border: 1px solid #e6e6e6;
+      box-shadow: inset 0 0 4px rgba(0,0,0,0.03);
+      overflow: hidden;
+      user-select: none;
+    }
+    #ruler-top { height: 0.5in; }
+    #ruler-left { width: 0.5in; }
+    .tick { position: absolute; background: #bbb; }
+    .tick.major { background: #777; }
+    .tick-label {
+      position: absolute;
+      font: 9px/1 system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      color: #666; pointer-events: none; user-select: none;
+    }
+    .marker { position: absolute; bottom: 0; width: 0; height: 100%; pointer-events: none; }
+    .marker .pin { position: absolute; bottom: 12px; left: 50%; width: 2px; height: calc(100% - 14px); background: #444; transform: translateX(-50%); opacity: 0.6; }
+    .marker::after { content: attr(data-label); position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); font: 9px/1 system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; color: #222; background: rgba(255,255,255,0.9); padding: 0 3px; border: 1px solid #ddd; border-radius: 3px; white-space: nowrap; }
+
+    /* Current-line indent handle */
+    #line-handle {
+      position: absolute; bottom: 0; width: 12px; height: 100%;
+      transform: translateX(-50%); cursor: ew-resize; display: none;
+    }
+    #line-handle::before {
+      content: ""; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+      border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 12px solid #ff6f00;
+      filter: drop-shadow(0 2px 2px rgba(0,0,0,0.25));
+    }
+
+    /* Pages */
+    .page {
+      position: relative;
+      width: var(--page-width);
+      height: var(--page-height);
+      background: #fff;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+      border: 1px solid #ddd;
+      box-sizing: border-box;
+      padding: var(--margin-top) var(--margin-right) var(--margin-bottom) var(--margin-left);
+      overflow: hidden;
+    }
+    .page + .page { margin-top: 0.3in; }
+    .page[contenteditable="true"] { outline: none; }
+    .page-number {
+      position: absolute;
+      top: calc(0.5in - var(--margin-top));
+      right: calc(0.5in - var(--margin-right));
+      font-size: 12pt;
+      user-select: none;
+      pointer-events: none;
+    }
+    .page.page-1 .page-number { display: none; }
+    .page p { margin: 0; padding: 0; white-space: pre-wrap; max-width: var(--content-width); }
+
+    /* Default style rules */
+    .sceneheading { text-transform: uppercase; margin-left: 0in; max-width: var(--content-width); }
+    .action       { margin-left: 0in; max-width: var(--content-width); }
+    .character    { text-transform: uppercase;
+                    margin-left: calc(var(--char-left) - var(--margin-left));
+                    max-width: calc(var(--content-width) - (var(--char-left) - var(--margin-left))); }
+    .dialogue     { margin-left: calc(var(--dialogue-left) - var(--margin-left)); max-width: 3.5in; }
+    .parenthetical{ margin-left: calc(var(--paren-left) - var(--margin-left)); max-width: 2.5in; font-style: italic; }
+    .transition   { text-transform: uppercase; text-align: right; margin-left: 0in; max-width: var(--content-width); }
+    .shot         { text-transform: uppercase; margin-left: 0in; max-width: var(--content-width); }
+
+    /* Status indicator */
+    #status {
+      position: fixed; right: 14px; bottom: 12px; z-index: 50;
+      font: 12px/1.2 system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      color: #333; background: rgba(255,255,255,0.95);
+      border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+    }
+
+    /* Mobile scaling */
+    @media (max-width: 1100px) { #workspace { transform: scale(0.9); transform-origin: top center; } }
+    @media (max-width: 900px)  { #layout { grid-template-columns: 1fr; } #previews { order: -1; height: auto; position: static; } }
+  </style>
+</head>
+<body>
+  <div id="brandbar"><div class="logo">LMA</div></div>
+
+  <div id="topbar">
+    <div id="filebar">
+      <button id="new-doc" class="btn" title="New script">New</button>
+      <input type="file" id="import-file" hidden accept=".txt,.doc,.docx,.pdf,.pages" />
+      <button id="import-btn" class="btn" title="Import .txt/.docx/.pdf (best effort)">Import…</button>
+      <span class="sep"></span>
+      <button id="export-txt" class="btn" title="Export as plain text (.txt)">Export .txt</button>
+      <button id="export-docx" class="btn" title="Export as Word (.docx)">Export .docx</button>
+      <button id="export-pdf" class="btn" title="Export as PDF (.pdf)">Export PDF</button>
+    </div>
+    <span class="sep"></span>
+    <div id="toolbar">
+      <button data-style="sceneheading" title="Scene Heading (Ctrl/Cmd+1)">Scene Heading</button>
+      <button data-style="action" title="Action (Ctrl/Cmd+2)">Action</button>
+      <button data-style="character" title="Character (Ctrl/Cmd+3)">Character</button>
+      <button data-style="parenthetical" title="Parenthetical (Ctrl/Cmd+4)">Parenthetical</button>
+      <button data-style="dialogue" title="Dialogue (Ctrl/Cmd+5)">Dialogue</button>
+      <button data-style="transition" title="Transition (Ctrl/Cmd+6)">Transition</button>
+      <button data-style="shot" title="Shot">Shot</button>
+    </div>
+  </div>
+
+  <div id="layout">
+    <div id="previews"></div>
+
+    <div id="workspace">
+      <div id="corner"></div>
+      <div class="ruler" id="ruler-top"></div>
+      <div class="ruler" id="ruler-left"></div>
+      <div id="editor">
+        <div class="page page-1" contenteditable="true">
+          <div class="page-number">1.</div>
+          <p class="sceneheading"><br></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="status">Style: Scene Heading • 0.0″</div>
+
+  <!-- Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/docx/8.5.0/docx.umd.min.js" crossorigin="anonymous"></script>
+
+  <script>
+    const editor = document.getElementById('editor');
+    const toolbar = document.getElementById('toolbar');
+    const rulerTop = document.getElementById('ruler-top');
+    const rulerLeft = document.getElementById('ruler-left');
+    const statusBox = document.getElementById('status');
+    const previews = document.getElementById('previews');
+    const storageKey = 'screenplay-content-paged-v8plus';
+
+    /* ---------- Restore ---------- */
+    let cache = localStorage.getItem(storageKey);
+    if (cache) {
+      editor.innerHTML = cache;
+      editor.querySelectorAll('.page').forEach((pg, idx) => {
+        pg.setAttribute('contenteditable', 'true');
+        if (!pg.querySelector('.page-number')) {
+          const pn = document.createElement('div');
+          pn.className = 'page-number';
+          pg.prepend(pn);
+        }
+        pg.classList.toggle('page-1', idx === 0);
+      });
+    }
+
+    /* ---------- Seed ---------- */
+    function ensureSeed() {
+      let page = editor.querySelector('.page');
+      if (!page) {
+        page = createPage();
+        editor.appendChild(page);
+      }
+      if (!page.querySelector('p')) {
+        const p = document.createElement('p');
+        p.className = 'sceneheading';
+        p.innerHTML = '<br>';
+        page.appendChild(p);
+      }
+      updatePageNumbers();
+      drawRulers();
+      renderThumbnails();
+      updateActiveUI();
+    }
+    ensureSeed();
+
+    /* ---------- Save ---------- */
+    let saveTimer = null;
+    function scheduleSave() {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        const html = editor.innerHTML;
+        if (html !== cache) {
+          cache = html;
+          localStorage.setItem(storageKey, html);
+        }
+      }, 200);
+    }
+
+    /* ---------- Page utils ---------- */
+    function createPage() {
+      const page = document.createElement('div');
+      page.className = 'page';
+      page.setAttribute('contenteditable', 'true');
+      const pn = document.createElement('div');
+      pn.className = 'page-number';
+      page.appendChild(pn);
+      return page;
+    }
+    function updatePageNumbers() {
+      const pages = Array.from(editor.querySelectorAll('.page'));
+      pages.forEach((pg, i) => {
+        pg.classList.toggle('page-1', i === 0);
+        const num = pg.querySelector('.page-number');
+        if (num) num.textContent = (i + 1) + '.';
+      });
+    }
+    function gatherParagraphs() { return Array.from(editor.querySelectorAll('.page p')); }
+
+    /* ---------- Pagination (incremental) ---------- */
+    function isOverflowing(page) { return (page.scrollHeight - page.clientHeight) > 2; }
+    let pagTimer = null;
+    function schedulePaginate() {
+      if (pagTimer) cancelAnimationFrame(pagTimer);
+      pagTimer = requestAnimationFrame(() => { paginate(); renderThumbnails(); });
+    }
+    function paginate() {
+      let pages = Array.from(editor.querySelectorAll('.page'));
+      if (pages.length === 0) {
+        editor.appendChild(createPage());
+        updatePageNumbers();
+        return;
+      }
+      // Current paragraph (avoid moving while typing)
+      let currentP = null;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) {
+        let n = sel.getRangeAt(0).startContainer;
+        if (n.nodeType === Node.TEXT_NODE) n = n.parentNode;
+        if (n && n.closest) currentP = n.closest('p');
+      }
+      // Forward pass
+      for (let i = 0; i < pages.length; i++) {
+        let page = pages[i];
+        let guard = 0;
+        while (isOverflowing(page) && guard++ < 100) {
+          const paras = Array.from(page.querySelectorAll('p'));
+          if (paras.length === 0) break;
+          let last = paras[paras.length - 1];
+          if (currentP && last === currentP) {
+            if (paras.length >= 2) last = paras[paras.length - 2];
+            else {
+              const np = createPage();
+              page.after(np);
+              updatePageNumbers();
+              break;
+            }
+          }
+          let next = pages[i + 1];
+          if (!next) {
+            next = createPage();
+            page.after(next);
+            updatePageNumbers();
+          }
+          next.insertBefore(last, next.firstChild);
+        }
+      }
+      // Backfill
+      pages = Array.from(editor.querySelectorAll('.page'));
+      for (let i = 0; i < pages.length - 1; i++) {
+        const page = pages[i];
+        const next = pages[i + 1];
+        let moved = true, guard = 0;
+        while (moved && guard++ < 50) {
+          moved = false;
+          const first = next.querySelector('p');
+          if (!first) break;
+          if (first !== currentP && !isOverflowing(page) &&
+              (page.scrollHeight + first.scrollHeight - page.clientHeight) <= 2) {
+            page.appendChild(first);
+            moved = true;
+          }
+        }
+      }
+      // Cleanup empty trailing pages
+      pages = Array.from(editor.querySelectorAll('.page'));
+      for (let i = pages.length - 1; i >= 1; i--) { if (!pages[i].querySelector('p')) pages[i].remove(); }
+      updatePageNumbers();
+    }
+
+    /* ---------- Measurement helpers ---------- */
+    function pxPerInch() {
+      const page = editor.querySelector('.page');
+      if (!page) return 96;
+      return page.clientWidth / 8.5;
+    }
+    function inchesPerPx() { return 1 / pxPerInch(); }
+    function cssIn(varName) {
+      const v = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+      if (v.endsWith('in')) return parseFloat(v);
+      if (v.endsWith('px')) return parseFloat(v) * inchesPerPx();
+      return parseFloat(v) || 0;
+    }
+
+    /* ---------- Per-line indent logic ---------- */
+    function getParagraphIndentInches(p) {
+      const mlPx = parseFloat(getComputedStyle(p).marginLeft) || 0;
+      return mlPx * inchesPerPx();
+    }
+    function getParagraphAbsLeftInches(p) {
+      return cssIn('--margin-left') + getParagraphIndentInches(p);
+    }
+    function setParagraphAbsLeftInches(p, absLeft) {
+      const leftMargin = cssIn('--margin-left');
+      const indent = Math.max(0, absLeft - leftMargin);
+      p.style.marginLeft = indent.toFixed(3) + 'in';
+      if (p.classList.contains('dialogue')) {
+        p.style.maxWidth = '3.5in';
+      } else if (p.classList.contains('parenthetical')) {
+        p.style.maxWidth = '2.5in';
+      } else if (p.classList.contains('character')) {
+        p.style.maxWidth = `calc(var(--content-width) - ${indent.toFixed(3)}in)`;
+      } else {
+        p.style.maxWidth = '';
+      }
+      scheduleSave();
+      schedulePaginate();
+      updateLineHandleForSelection();
+      updateActiveUI();
+    }
+    function setParagraphDefaultForStyle(p, style) {
+      const leftMargin = cssIn('--margin-left');
+      let abs = leftMargin;
+      if (style === 'character') abs = cssIn('--char-left');
+      else if (style === 'dialogue') abs = cssIn('--dialogue-left');
+      else if (style === 'parenthetical') abs = cssIn('--paren-left');
+      setParagraphAbsLeftInches(p, abs);
+    }
+
+    /* ---------- Enter logic ---------- */
+    function nextStyle(current) {
+      switch (current) {
+        case 'sceneheading': return 'action';
+        case 'character': return 'parenthetical';
+        case 'parenthetical': return 'dialogue';
+        case 'dialogue': return 'dialogue';
+        case 'transition': return 'sceneheading';
+        case 'shot': return 'action';
+        case 'action':
+        default: return 'action';
+      }
+    }
+    function insertParagraphAfter(refP, className) {
+      const newP = document.createElement('p');
+      newP.className = className || '';
+      newP.innerHTML = '<br>';
+      const parent = refP.parentNode;
+      if (refP.nextSibling) parent.insertBefore(newP, refP.nextSibling);
+      else parent.appendChild(newP);
+      setParagraphDefaultForStyle(newP, className || 'action');
+      requestAnimationFrame(() => {
+        const range = document.createRange();
+        const sel = window.getSelection();
+        range.selectNodeContents(newP);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        updateLineHandleForSelection();
+        updateActiveUI();
+      });
+      return newP;
+    }
+    editor.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const sel = window.getSelection();
+      if (!sel.rangeCount) return;
+      const p = currentParagraph();
+      if (!p) return;
+      e.preventDefault();
+      const cls = p.className || 'action';
+      const next = nextStyle(cls);
+      insertParagraphAfter(p, next);
+    });
+
+    /* ---------- Toolbar styles ---------- */
+    toolbar.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const style = btn.dataset.style;
+      if (!style) return; // not a style button
+      applyStyle(style);
+    });
+    function applyStyle(style) {
+      const sel = window.getSelection();
+      if (!sel.rangeCount) return;
+      let p = currentParagraph();
+      if (!p) {
+        const page = editor.querySelector('.page:last-child');
+        p = document.createElement('p');
+        p.innerHTML = '<br>';
+        page.appendChild(p);
+      }
+      p.className = style;
+      setParagraphDefaultForStyle(p, style);
+      // Move caret to start of the line
+      requestAnimationFrame(() => {
+        const r = document.createRange();
+        r.selectNodeContents(p);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+        updateLineHandleForSelection();
+        updateActiveUI();
+      });
+    }
+
+    /* ---------- Rulers (narrow) & line handle ---------- */
+    function drawRulers() {
+      rulerTop.innerHTML = '';
+      rulerLeft.innerHTML = '';
+      const ppi = pxPerInch();
+      // Top ruler ticks 0..8.5" (every 0.25")
+      for (let i = 0; i <= 8.5 * 4; i++) {
+        const inch = i / 4;
+        const x = Math.round(inch * ppi);
+        const tick = document.createElement('div');
+        tick.className = 'tick' + (i % 4 === 0 ? ' major' : '');
+        tick.style.left = x + 'px';
+        tick.style.bottom = '0';
+        tick.style.width = '1px';
+        tick.style.height = (i % 4 === 0 ? '12px' : '7px');
+        rulerTop.appendChild(tick);
+        if (i % 4 === 0) {
+          const lbl = document.createElement('div');
+          lbl.className = 'tick-label';
+          lbl.style.left = x + 2 + 'px';
+          lbl.style.bottom = '14px';
+          lbl.textContent = inch.toFixed(0) + '"';
+          rulerTop.appendChild(lbl);
+        }
+      }
+      // Left ruler ticks 0..11"
+      for (let i = 0; i <= 11 * 4; i++) {
+        const inch = i / 4;
+        const y = Math.round(inch * ppi);
+        const tick = document.createElement('div');
+        tick.className = 'tick' + (i % 4 === 0 ? ' major' : '');
+        tick.style.left = '0';
+        tick.style.top = y + 'px';
+        tick.style.height = '1px';
+        tick.style.width = (i % 4 === 0 ? '12px' : '7px');
+        rulerLeft.appendChild(tick);
+        if (i % 4 === 0) {
+          const lbl = document.createElement('div');
+          lbl.className = 'tick-label';
+          lbl.style.left = '14px';
+          lbl.style.top = y - 6 + 'px';
+          lbl.textContent = inch.toFixed(0) + '"';
+          rulerLeft.appendChild(lbl);
+        }
+      }
+
+      // Style default markers on top ruler
+      const mkDialog = createMarker(cssIn('--dialogue-left'), 'DLG 2.5"');
+      const mkChar   = createMarker(cssIn('--char-left'), 'CHAR 3.7"');
+      const mkParen  = createMarker(cssIn('--paren-left'), 'PAREN 3.0"');
+      rulerTop.appendChild(mkDialog);
+      rulerTop.appendChild(mkChar);
+      rulerTop.appendChild(mkParen);
+
+      // Line indent handle
+      const handle = document.createElement('div');
+      handle.id = 'line-handle';
+      rulerTop.appendChild(handle);
+      updateLineHandleForSelection();
+      attachLineHandleDrag(handle);
+    }
+    function createMarker(absInches, label) {
+      const ppi = pxPerInch();
+      const m = document.createElement('div');
+      m.className = 'marker';
+      m.style.left = Math.round(absInches * ppi) + 'px';
+      m.dataset.label = label;
+      const pin = document.createElement('div');
+      pin.className = 'pin';
+      m.appendChild(pin);
+      return m;
+    }
+    function currentParagraph() {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return null;
+      let n = sel.getRangeAt(0).startContainer;
+      if (n.nodeType === Node.TEXT_NODE) n = n.parentNode;
+      return n.closest && n.closest('p') ? n.closest('p') : null;
+    }
+    function updateLineHandleForSelection() {
+      const handle = document.getElementById('line-handle');
+      const p = currentParagraph();
+      if (!handle || !p) { if (handle) handle.style.display = 'none'; return; }
+      const absLeft = getParagraphAbsLeftInches(p);
+      const ppi = pxPerInch();
+      handle.style.left = Math.round(absLeft * ppi) + 'px';
+      handle.style.display = 'block';
+    }
+    function attachLineHandleDrag(handle) {
+      let dragging = false;
+      function move(ev) {
+        if (!dragging) return;
+        const page = editor.querySelector('.page');
+        const rect = page.getBoundingClientRect();
+        const ppi = pxPerInch();
+        const x = ev.clientX - rect.left; // px from page left
+        let inches = Math.max(0, Math.min(8.5, x / ppi));
+        const p = currentParagraph();
+        if (p) setParagraphAbsLeftInches(p, inches);
+        handle.style.left = Math.round(inches * ppi) + 'px';
+      }
+      handle.addEventListener('mousedown', (e) => { dragging = true; e.preventDefault(); });
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', () => dragging = false);
+      // Touch
+      handle.addEventListener('touchstart', (e) => { dragging = true; e.preventDefault(); });
+      window.addEventListener('touchmove', (e) => move(e.touches[0]));
+      window.addEventListener('touchend', () => dragging = false);
+    }
+    document.addEventListener('selectionchange', () => { updateLineHandleForSelection(); updateActiveUI(); });
+    document.addEventListener('mouseup', () => { updateLineHandleForSelection(); updateActiveUI(); });
+    document.addEventListener('keyup', () => { updateLineHandleForSelection(); updateActiveUI(); });
+
+    /* ---------- Status + active toolbar ---------- */
+    const STYLE_LABELS = {
+      sceneheading: 'Scene Heading',
+      action: 'Action',
+      character: 'Character',
+      parenthetical: 'Parenthetical',
+      dialogue: 'Dialogue',
+      transition: 'Transition',
+      shot: 'Shot'
+    };
+    function updateActiveUI() {
+      const p = currentParagraph();
+      toolbar.querySelectorAll('button[data-style]').forEach(b => b.classList.remove('active'));
+      if (p) {
+        const style = p.className || 'action';
+        const btn = toolbar.querySelector(`button[data-style="${style}"]`);
+        if (btn) btn.classList.add('active');
+        const abs = getParagraphAbsLeftInches(p).toFixed(1);
+        statusBox.textContent = `Style: ${STYLE_LABELS[style] || style} • ${abs}″`;
+      } else {
+        statusBox.textContent = 'Style: —';
+      }
+    }
+
+    /* ---------- Keyboard shortcuts (Ctrl/Cmd+1–6) ---------- */
+    const SHORTCUT_MAP = {
+      '1': 'sceneheading', '2': 'action', '3': 'character',
+      '4': 'parenthetical', '5': 'dialogue', '6': 'transition'
+    };
+    document.addEventListener('keydown', (e) => {
+      const key = e.key;
+      if ((e.ctrlKey || e.metaKey) && SHORTCUT_MAP[key]) {
+        e.preventDefault();
+        applyStyle(SHORTCUT_MAP[key]);
+      }
+    });
+
+    /* ---------- TXT Export ---------- */
+    function downloadBlob(b, filename) {
+      const url = URL.createObjectURL(b);
+      const a = document.createElement('a'); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+    }
+    document.getElementById('export-txt').addEventListener('click', () => {
+      let textOutput = "";
+      for (const p of gatherParagraphs()) {
+        const style = p.className || "";
+        let line = p.innerText.trimEnd();
+        if (line === "") { textOutput += "\\n"; continue; }
+        const absLeft = getParagraphAbsLeftInches(p);
+        const spaces = Math.round(absLeft * 8); // ~8 chars per inch
+        if (style === 'transition') {
+          const totalWidth = 80; const padding = Math.max(totalWidth - line.length, 0);
+          line = " ".repeat(padding) + line;
+        } else {
+          line = " ".repeat(spaces) + line;
+        }
+        textOutput += line + "\\n";
+      }
+      downloadBlob(new Blob([textOutput], {type: "text/plain"}), "screenplay.txt");
+    });
+
+    /* ---------- DOCX Export ---------- */
+    document.getElementById('export-docx').addEventListener('click', async () => {
+      try {
+        if (!(window.docx && window.docx.Document)) throw new Error("DOCX library not loaded.");
+        const { Document, Packer, Paragraph, TextRun, AlignmentType, HeadingLevel, Indent } = window.docx;
+
+        const doc = new Document({
+          sections: [{
+            properties: {},
+            children: gatherParagraphs().map(p => {
+              const style = p.className || 'action';
+              const text = (style === 'sceneheading' || style === 'shot' || style === 'transition' || style === 'character')
+                ? p.innerText.toUpperCase()
+                : p.innerText;
+              let indentTwips = Math.round((getParagraphAbsLeftInches(p) - cssIn('--margin-left')) * 1440); // twips
+              if (indentTwips < 0) indentTwips = 0;
+              let maxWidth = null;
+              if (style === 'dialogue') maxWidth = 3.5;
+              if (style === 'parenthetical') maxWidth = 2.5;
+              const alignment = (style === 'transition') ? AlignmentType.RIGHT : AlignmentType.LEFT;
+              const run = new TextRun({ text });
+              return new Paragraph({
+                children: [run],
+                alignment,
+                indent: { left: indentTwips },
+                spacing: { after: 120 }, // small gap
+              });
+            })
+          }]
+        });
+        const blob = await Packer.toBlob(doc);
+        downloadBlob(blob, "screenplay.docx");
+      } catch (err) {
+        alert("DOCX export failed: " + err.message + "\\nYou can still export .txt or .pdf.");
+      }
+    });
+
+    /* ---------- PDF Export ---------- */
+    function withJsPDF(run) {
+      if (window.jspdf && window.jspdf.jsPDF) { run(window.jspdf.jsPDF); }
+      else {
+        const s = document.createElement('script');
+        s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+        s.onload = () => run(window.jspdf.jsPDF);
+        s.onerror = () => alert("PDF library failed to load. Check your connection and try again.");
+        document.head.appendChild(s);
+      }
+    }
+    document.getElementById('export-pdf').addEventListener('click', () => {
+      withJsPDF((JSPDF) => {
+        const doc = new JSPDF({ unit: 'in', format: 'letter' });
+        doc.setFont('courier', 'normal');
+        doc.setFontSize(12);
+
+        const leftMargin = cssIn('--margin-left');
+        const rightMargin = cssIn('--margin-right');
+        const topMargin = cssIn('--margin-top');
+        const bottomMargin = cssIn('--margin-bottom');
+        const printableWidth = 8.5 - leftMargin - rightMargin;
+        const maxY = 11 - bottomMargin;
+        const lineHeight = 0.167;
+        let cursorY = topMargin;
+        let pageNum = 1;
+
+        function addHeader() {
+          if (pageNum > 1) {
+            const rightEdge = leftMargin + printableWidth;
+            doc.text(pageNum + '.', rightEdge, 0.5, { align: 'right' });
+          }
+        }
+        addHeader();
+
+        for (const p of gatherParagraphs()) {
+          const style = p.className || "";
+          let text = p.innerText.trimEnd();
+          if (!text) {
+            cursorY += lineHeight;
+            if (cursorY > maxY) { doc.addPage(); pageNum++; addHeader(); cursorY = topMargin; }
+            continue;
+          }
+          let x = getParagraphAbsLeftInches(p); // absolute from page left
+          let maxWidth = printableWidth - (x - leftMargin);
+
+          if (style === "character") {
+            text = text.toUpperCase();
+          } else if (style === "dialogue") {
+            maxWidth = 3.5;
+          } else if (style === "parenthetical") {
+            maxWidth = 2.5;
+          } else if (style === "transition") {
+            text = text.toUpperCase();
+            const rightEdge = leftMargin + printableWidth;
+            doc.text(text, rightEdge, cursorY, { align: 'right' });
+            cursorY += lineHeight * 2;
+            if (cursorY > maxY) { doc.addPage(); pageNum++; addHeader(); cursorY = topMargin; }
+            continue;
+          } else if (style === "sceneheading" || style === "shot") {
+            text = text.toUpperCase();
+          }
+
+          const lines = doc.splitTextToSize(text, maxWidth);
+          for (const line of lines) {
+            if (cursorY + lineHeight > maxY) { doc.addPage(); pageNum++; addHeader(); cursorY = topMargin; }
+            doc.text(line, x, cursorY);
+            cursorY += lineHeight;
+          }
+          if (["sceneheading", "shot", "character"].includes(style)) {
+            cursorY += lineHeight;
+            if (cursorY > maxY) { doc.addPage(); pageNum++; addHeader(); cursorY = topMargin; }
+          }
+        }
+        doc.save("screenplay.pdf");
+      });
+    });
+
+    /* ---------- Previews (thumbnails) ---------- */
+    function renderThumbnails() {
+      previews.innerHTML = '';
+      const pages = Array.from(editor.querySelectorAll('.page'));
+      const scale = 180 / (editor.querySelector('.page')?.clientWidth || 612); // fit width
+      pages.forEach((pg, idx) => {
+        const t = document.createElement('div');
+        t.className = 'thumb';
+        const inner = pg.cloneNode(true);
+        inner.contentEditable = false;
+        inner.classList.remove('page-1');
+        inner.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
+        inner.style.transform = `scale(${scale})`;
+        inner.style.transformOrigin = 'top left';
+        inner.style.pointerEvents = 'none';
+        inner.classList.add('thumb-page');
+        const wrap = document.createElement('div');
+        wrap.className = 'inner';
+        wrap.appendChild(inner);
+        const lab = document.createElement('div');
+        lab.className = 'label';
+        lab.textContent = (idx + 1).toString();
+        t.appendChild(wrap);
+        t.appendChild(lab);
+        t.addEventListener('click', () => {
+          pg.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        previews.appendChild(t);
+      });
+    }
+
+    /* ---------- File: New ---------- */
+    document.getElementById('new-doc').addEventListener('click', () => {
+      if (!confirm("Start a new script? Unsaved changes will be kept in your browser's local storage, but the current editor content will reset.")) return;
+      localStorage.removeItem(storageKey);
+      // Reset editor to a fresh single page
+      editor.innerHTML = '';
+      const page = createPage();
+      page.classList.add('page-1');
+      page.appendChild(document.createElement('div')).outerHTML = '<div class="page-number">1.</div>';
+      const p = document.createElement('p');
+      p.className = 'sceneheading'; p.innerHTML = '<br>';
+      page.appendChild(p);
+      editor.appendChild(page);
+      schedulePaginate();
+      renderThumbnails();
+      updateActiveUI();
+    });
+
+    /* ---------- Import ---------- */
+    const importInput = document.getElementById('import-file');
+    document.getElementById('import-btn').addEventListener('click', () => importInput.click());
+    importInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      try {
+        if (ext === 'txt') {
+          const text = await file.text();
+          importFromPlainText(text);
+        } else if (ext === 'docx') {
+          if (!(window.mammoth && window.mammoth.convertToHtml)) throw new Error("DOCX library not loaded.");
+          const arrayBuffer = await file.arrayBuffer();
+          const result = await window.mammoth.convertToHtml({ arrayBuffer });
+          const html = result.value;
+          const tmp = document.createElement('div'); tmp.innerHTML = html;
+          const lines = Array.from(tmp.querySelectorAll('p')).map(p => p.textContent);
+          importFromLines(lines);
+        } else if (ext === 'pdf') {
+          if (!(window['pdfjsLib'])) throw new Error("PDF library not loaded.");
+          const url = URL.createObjectURL(file);
+          const pdf = await pdfjsLib.getDocument({ url }).promise;
+          let text = '';
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            const strs = content.items.map(it => it.str);
+            text += strs.join('\n') + '\n\n';
+          }
+          URL.revokeObjectURL(url);
+          importFromPlainText(text);
+        } else if (ext === 'doc' || ext === 'pages') {
+          alert("That file type isn't supported for in-browser import.\nPlease save/export it as .docx, .pdf, or .txt and import again.");
+        } else {
+          alert("Unsupported file type.");
+        }
+      } catch (err) {
+        alert("Import failed: " + err.message);
+      } finally {
+        importInput.value = ''; // reset
+      }
+    });
+
+    function importFromPlainText(text) {
+      const lines = text.replace(/\r\n/g, '\n').split('\n');
+      importFromLines(lines);
+    }
+    function importFromLines(lines) {
+      // Simple heuristic parser
+      const paras = [];
+      let i = 0;
+      let expectDialogue = false;
+      while (i < lines.length) {
+        let line = lines[i].trimEnd();
+        i++;
+        if (line.trim() === '') { paras.push({ style: 'action', text: '' }); expectDialogue = false; continue; }
+
+        // Heuristics
+        if (/^(INT\.|EXT\.|INT\/EXT\.|I\/E\.)/i.test(line)) {
+          paras.push({ style: 'sceneheading', text: line.toUpperCase() });
+          expectDialogue = false;
+          continue;
+        }
+        if (/TO:$/.test(line.toUpperCase()) || /^(CUT TO|MATCH CUT TO|FADE (TO BLACK|OUT)|SMASH CUT TO):?$/.test(line.toUpperCase())) {
+          paras.push({ style: 'transition', text: line.toUpperCase().replace(/:?$/, ':') });
+          expectDialogue = false;
+          continue;
+        }
+        if (/^\(.+\)$/.test(line)) {
+          paras.push({ style: 'parenthetical', text: line });
+          expectDialogue = true;
+          continue;
+        }
+        // Likely CHARACTER: all caps short(ish)
+        if (/^[A-Z0-9 \-.'()]+$/.test(line) && line.length <= 32 && !/^\d+$/.test(line)) {
+          paras.push({ style: 'character', text: line.toUpperCase() });
+          expectDialogue = true;
+          continue;
+        }
+        if (expectDialogue) {
+          paras.push({ style: 'dialogue', text: line });
+          continue;
+        }
+        paras.push({ style: 'action', text: line });
+      }
+
+      // Reset editor
+      editor.innerHTML = '';
+      let page = createPage();
+      editor.appendChild(page);
+      let pcount = 0;
+      for (const para of paras) {
+        const p = document.createElement('p');
+        p.className = para.style;
+        p.textContent = para.text;
+        setParagraphDefaultForStyle(p, para.style);
+        page.appendChild(p);
+        pcount++;
+        // paginate will move paragraphs as needed
+      }
+      schedulePaginate();
+      renderThumbnails();
+      updateActiveUI();
+      scheduleSave();
+    }
+
+    /* ---------- DOCX / PDF helper markers ---------- */
+    function createMarker(absInches, label) {
+      const ppi = pxPerInch();
+      const m = document.createElement('div'); m.className = 'marker';
+      m.style.left = Math.round(absInches * ppi) + 'px'; m.dataset.label = label;
+      const pin = document.createElement('div'); pin.className = 'pin'; m.appendChild(pin);
+      return m;
+    }
+
+    /* ---------- Initial draw ---------- */
+    window.addEventListener('resize', () => { drawRulers(); renderThumbnails(); });
+    window.addEventListener('load', () => { drawRulers(); renderThumbnails(); updateActiveUI(); });
+
+  </script>
+</body>
+</html>
